@@ -8,22 +8,22 @@ import streamlit as st
 from redis import Redis
 from redis.exceptions import RedisError
 
-from game import FIRST_LEVEL_SIZE
-from redis_game import FLIP_SECONDS, RedisGame, SavedResult, SavedRun
+from memory_game.game import FIRST_LEVEL_SIZE
+from memory_game.redis_game import FLIP_SECONDS, RedisGame, SavedResult, SavedRun
 
 TITLE = "記憶牌挑戰"
-APP_DIR = Path(__file__).parent
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 TABLE_KEY = "card-table"
 LOCAL_REDIS = "redis://127.0.0.1:6385/0"
 
 st.set_page_config(page_title=TITLE, layout="wide")
 st.set_option("client.toolbarMode", "minimal")
-st.html(APP_DIR / "style.css")
+st.html(ASSETS_DIR / "style.css")
 
 card_table = st.components.v2.component(
     "card_table",
-    html=(APP_DIR / "table.html").read_text(encoding="utf-8"),
-    js=(APP_DIR / "table.js").read_text(encoding="utf-8"),
+    html=(ASSETS_DIR / "table.html").read_text(encoding="utf-8"),
+    js=(ASSETS_DIR / "table.js").read_text(encoding="utf-8"),
     isolate_styles=False,
 )
 

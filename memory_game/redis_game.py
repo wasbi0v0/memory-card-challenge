@@ -6,8 +6,8 @@ from uuid import uuid4
 from redis import Redis
 from redis.exceptions import WatchError
 
-from deck import Card, draw_deck
-from game import FIRST_LEVEL_SIZE, Challenge
+from .deck import Card, draw_deck
+from .game import FIRST_LEVEL_SIZE, Challenge
 
 FLIP_SECONDS = 0.42
 DEFAULT_PREFIX = "memory-card-challenge:v3"

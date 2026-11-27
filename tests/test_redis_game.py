@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from redis import Redis
 
-from redis_game import RedisGame
+from memory_game.redis_game import RedisGame
 
 TEST_URL = os.getenv("MEMORY_GAME_REDIS_TEST_URL")
 TAB = "tab"

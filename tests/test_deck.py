@@ -1,6 +1,6 @@
 import unittest
 
-from deck import draw_deck
+from memory_game.deck import draw_deck
 
 
 class DeckTests(unittest.TestCase):

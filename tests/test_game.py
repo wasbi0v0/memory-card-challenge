@@ -1,6 +1,6 @@
 import unittest
 
-from game import Challenge
+from memory_game.game import Challenge
 
 DECK = ("雨傘", "鑰匙", "耳機", "悠遊卡", "口罩", "水壺", "眼鏡")
 
