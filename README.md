@@ -71,6 +71,6 @@ $env:MEMORY_GAME_REDIS_TEST_URL = 'redis://127.0.0.1:6385/1'
 
 ## 雲端部署
 
-公開網站由 Streamlit Community Cloud 執行。部署來源是此儲存庫的 `main` 分支，進入點是 `app.py`，Python 版本是 3.13。雲端採用 Redis 相容的 Aiven Valkey，與本機 Redis 的排行榜及對局分開保存。
+公開網站由 Streamlit Community Cloud 執行。部署來源是此儲存庫的 `main` 分支，進入點是 `app.py`。目前雲端執行環境為 Python 3.14，本機測試使用 Python 3.13。雲端採用 Redis 相容的 Aiven Valkey，與本機 Redis 的排行榜及對局分開保存。
 
 部署時，把雲端資料庫的 `rediss://` 連線字串填到 Streamlit Secrets 的 `MEMORY_CARD_REDIS_URL`。含密碼的連線字串只放在 Secrets。Community Cloud 閒置後可能休眠，重新開啟時依網頁提示喚醒即可。
