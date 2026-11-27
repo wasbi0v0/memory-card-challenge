@@ -1,0 +1,97 @@
+<div class="game-table" data-phase="ready">
+    <header class="game-header">
+        <h1>記憶牌挑戰</h1>
+        <div class="round-meta" hidden>
+            <span class="round-name"><span>關卡</span> <strong></strong></span>
+            <span class="clock" role="timer" aria-label="本關用時"></span>
+        </div>
+    </header>
+    <section class="table-surface" aria-label="牌桌">
+        <div class="sequence-heading">
+            <p class="home-intro">記住牌的順序。每過一關，多一張牌。</p>
+            <h2 hidden></h2>
+            <span class="answer-count" hidden></span>
+        </div>
+        <ol class="card-grid sequence" aria-label="牌組"></ol>
+        <div class="table-actions">
+            <button class="action action-primary" type="button">翻牌開始</button>
+            <button class="action action-leaderboard" type="button" aria-controls="leaderboard-panel" disabled>排行榜</button>
+        </div>
+        <form class="nickname-form">
+            <div class="nickname-controls">
+                <label for="player-nickname">暱稱</label>
+                <input id="player-nickname" name="nickname" type="text" maxlength="16" placeholder="選填" disabled>
+                <button class="action nickname-save" type="submit" disabled>儲存</button>
+            </div>
+            <p class="nickname-feedback" role="status"></p>
+        </form>
+        <section class="card-tray" aria-label="牌庫" hidden>
+            <div class="tray-heading">
+                <h2>牌庫</h2>
+                <p>點選或拖曳排入，點已排好的牌可移除。</p>
+            </div>
+            <ul class="card-grid tray" aria-label="可用牌"></ul>
+        </section>
+        <p class="game-error" role="alert" hidden></p>
+    </section>
+    <section id="leaderboard-panel" class="table-surface leaderboard-panel" aria-labelledby="leaderboard-title" hidden>
+        <div class="leaderboard-heading">
+            <h2 id="leaderboard-title" tabindex="-1">排行榜</h2>
+            <button class="action leaderboard-back" type="button">回首頁</button>
+        </div>
+        <div class="leaderboard-toolbar">
+            <label for="leaderboard-level">關卡</label>
+            <select id="leaderboard-level" disabled></select>
+        </div>
+        <p class="leaderboard-feedback" role="status"></p>
+        <button class="action leaderboard-retry" type="button" hidden>重新讀取</button>
+        <table class="leaderboard-scores" hidden>
+            <caption class="sr-only">本關最快十筆成績</caption>
+            <thead><tr><th scope="col">名次</th><th scope="col">玩家</th><th scope="col">用時</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </section>
+    <section class="table-surface round-report" aria-labelledby="report-title" hidden>
+        <h2 id="report-title" tabindex="-1">本局紀錄</h2>
+        <p class="report-interruption" hidden>本關因重新整理而中止。總用時只計入已送出的關卡。</p>
+        <dl class="report-totals">
+            <div><dt>總用時</dt><dd class="total-time"></dd></div>
+            <div><dt>最高通過</dt><dd class="best-score"></dd></div>
+        </dl>
+        <div class="round-times">
+            <table>
+                <caption class="sr-only">各關成績</caption>
+                <thead><tr><th scope="col">關卡</th><th scope="col">步數</th><th scope="col">用時</th><th scope="col">結果</th></tr></thead>
+                <tbody></tbody>
+            </table>
+            <p class="report-error" role="alert" hidden></p>
+        </div>
+        <section class="review" aria-labelledby="review-title">
+            <h3 id="review-title">正確牌序</h3>
+            <ol class="card-grid correct-order" aria-label="正確牌序"></ol>
+            <h3>你的牌序</h3>
+            <div class="report-order"></div>
+        </section>
+        <div class="table-actions">
+            <button class="action action-primary action-retry" type="button">再玩一次</button>
+            <button class="action action-home" type="button">回首頁</button>
+        </div>
+    </section>
+    <dialog class="verdict-dialog" aria-labelledby="verdict-title">
+        <h2 id="verdict-title"></h2>
+        <button class="action action-primary verdict-action" type="button" autofocus></button>
+        <p class="verdict-error" role="alert" hidden></p>
+    </dialog>
+    <dialog class="replay-dialog" aria-labelledby="replay-title">
+        <h2 id="replay-title" tabindex="-1" autofocus></h2>
+        <p class="replay-step" aria-live="polite"></p>
+        <ol class="card-grid replay-order" aria-label="這一步的牌序"></ol>
+        <div class="table-actions">
+            <button class="action replay-prev" type="button">上一步</button>
+            <button class="action replay-next" type="button">下一步</button>
+            <button class="action replay-close" type="button">關閉</button>
+        </div>
+    </dialog>
+    <p class="sr-only game-status" aria-live="polite"></p>
+    <div class="animation-layer" aria-hidden="true"></div>
+</div>
