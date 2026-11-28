@@ -1,11 +1,30 @@
 const tables = new WeakMap();
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const ease = "cubic-bezier(.2,.76,.24,1)";
+const boardSession = "memory-card-open-board";
 const actionForPhase = {
     ready: ["start", "翻牌開始"],
     memorizing: ["begin", "開始作答"],
     answering: ["submit", "送出"],
 };
+
+function slideIn(panel, distance = 16) {
+    if (!reducedMotion.matches) panel.animate(
+        [{ transform: `translateX(${distance}px)` }, { transform: "none" }],
+        { duration: 250, easing: ease },
+    );
+}
+
+function rememberBoard(key, value) {
+    try {
+        if (value === null) sessionStorage.removeItem(key);
+        else sessionStorage.setItem(key, String(value));
+    } catch { /* A blocked storage policy only disables reconnect memory. */ }
+}
+
+function recalledBoard(key) {
+    try { return sessionStorage.getItem(key); } catch { return null; }
+}
 
 function element(tag, className, text = "") {
     const node = document.createElement(tag);
@@ -255,6 +274,9 @@ function syncAction(table) {
     table.nickname.readOnly = Boolean(table.pending);
     table.boardLevel.disabled = homeDisabled || !table.boardLevel.options.length;
     table.retryBoard.disabled = homeDisabled;
+    table.personalRetry.disabled = homeDisabled;
+    table.publicView.disabled = homeDisabled;
+    table.personalView.disabled = homeDisabled;
 }
 
 function showGradedOrder(sequence, { cards, correctOrder }) {
@@ -336,43 +358,102 @@ function showReport(table) {
     table.surface.hidden = true;
     table.meta.hidden = true;
     report.hidden = false;
+    slideIn(report);
     table.root.closest('[data-testid="stMain"]')?.scrollTo({ top: 0, behavior: "instant" });
     report.querySelector("h2").focus({ preventScroll: true });
 }
 
 function paintReplay(table) {
-    const { cursor, steps, cards } = table.replay;
+    const { cursor, steps, faces } = table.replay;
     const step = steps[cursor];
     const action = { choose: `選入 ${step.card}`, remove: `移除 ${step.card}`, reorder: "調整牌序" };
     table.replayStep.textContent = `第 ${cursor + 1} / ${steps.length} 步　${action[step.action]}`;
-    table.replayOrder.replaceChildren(...Array.from({ length: cards.size }, (_, index) => {
-        const slot = answerSlot(index);
-        const card = cards.get(step.order[index]);
-        if (card) {
-            const face = element("div", "playing-card");
-            face.append(cardFace(card));
-            slot.append(face);
-        }
-        return slot;
-    }));
+    const old = new Map([...faces].filter(([, face]) => face.isConnected)
+        .map(([label, face]) => [label, face.getBoundingClientRect()]));
+    for (const [label, face] of faces) {
+        if (!step.order.includes(label)) face.remove();
+        for (const animation of face.getAnimations()) animation.cancel();
+    }
+    step.order.forEach((label, index) => {
+        const face = faces.get(label);
+        const slot = table.replayOrder.children[index];
+        if (face.parentElement !== slot) slot.append(face);
+    });
+    if (!reducedMotion.matches && table.replayDialog.open) {
+        step.order.forEach(label => {
+            const face = faces.get(label);
+            const prior = old.get(label);
+            const next = face.getBoundingClientRect();
+            const start = prior ? `translate(${prior.left - next.left}px, ${prior.top - next.top}px)` : "scale(.9)";
+            face.animate([{ transform: start }, { transform: "none" }], { duration: 210, easing: ease });
+        });
+    }
     table.replayPrev.setAttribute("aria-disabled", String(cursor === 0));
     table.replayNext.setAttribute("aria-disabled", String(cursor === steps.length - 1));
 }
 
 function openReplay(table, { level, cards, steps }) {
-    table.replay = { level, steps, cursor: 0, cards: new Map(cards.map(card => [card.label, card])) };
+    const faces = new Map(cards.map(card => {
+        const face = element("div", "playing-card");
+        face.append(cardFace(card));
+        return [card.label, face];
+    }));
+    table.replay = { level, steps, cursor: 0, faces };
     table.replayDialog.querySelector("h2").textContent = `第 ${level} 關回放`;
     prepareGrid(table.replayOrder, cards.length);
+    table.replayOrder.replaceChildren(...cards.map((_, index) => answerSlot(index)));
     paintReplay(table);
     table.replayDialog.showModal();
 }
 
 function requestLeaderboard(table) {
-    table.boardScores.hidden = true;
+    table.liveRequest = null;
+    table.liveCursor = null;
+    if (table.displayedLevel !== Number(table.boardLevel.value || 1)) table.boardScores.hidden = true;
     table.retryBoard.hidden = true;
     table.boardFeedback.classList.remove("sr-only", "has-error");
     table.boardFeedback.textContent = "讀取成績中…";
+    table.liveStatus.textContent = "";
+    table.liveStatus.dataset.eventIds = "";
     sendAction(table, "leaderboard", { level: Number(table.boardLevel.value || 1) });
+}
+
+function renderRankRows(table, scores, animate = false) {
+    const body = table.boardScores.tBodies[0];
+    const current = new Map([...body.rows].map(row => [row.dataset.player, {
+        top: row.getBoundingClientRect().top, time: row.dataset.elapsed,
+    }]));
+    const rows = scores.map(({ playerId, name, elapsedMs, isYou }, index) => {
+        const row = document.createElement("tr");
+        row.dataset.player = playerId;
+        row.dataset.elapsed = elapsedMs;
+        const player = document.createElement("td");
+        const profile = element("div", "rank-profile");
+        profile.append(element("bdi", "", name));
+        if (isYou) {
+            row.classList.add("your-score");
+            profile.append(element("span", "rank-you", "你"));
+        }
+        player.append(profile);
+        row.append(element("td", "rank-number", String(index + 1)), player,
+            element("td", "rank-time", clockText(elapsedMs, true)));
+        return row;
+    });
+    body.replaceChildren(...rows);
+    table.boardScores.hidden = !rows.length;
+    table.boardFeedback.classList.toggle("sr-only", Boolean(rows.length));
+    table.boardFeedback.textContent = rows.length ? `本關共顯示 ${rows.length} 筆成績` : "這一關還沒有過關紀錄。";
+    for (const row of rows) {
+        const before = current.get(row.dataset.player);
+        if (!animate || reducedMotion.matches) continue;
+        const offset = before ? before.top - row.getBoundingClientRect().top : 8;
+        if (offset) row.animate([{ transform: `translateY(${offset}px)` }, { transform: "none" }],
+            { duration: 280, easing: ease });
+        if (!before || before.time !== row.dataset.elapsed) {
+            row.animate([{ backgroundColor: "#705737" }, { backgroundColor: "transparent" }],
+                { duration: 1000, easing: ease });
+        }
+    }
 }
 
 function paintLeaderboard(table) {
@@ -389,24 +470,128 @@ function paintLeaderboard(table) {
         ));
     }
     table.boardLevel.value = leaderboard.level;
-    const rows = leaderboard.scores.map(({ name, elapsedMs, isYou }, index) => {
-        const row = document.createElement("tr");
-        const player = document.createElement("td");
-        const profile = element("div", "rank-profile");
-        profile.append(element("bdi", "", name));
-        if (isYou) {
-            row.classList.add("your-score");
-            profile.append(element("span", "rank-you", "你"));
-        }
-        player.append(profile);
-        row.append(element("td", "rank-number", String(index + 1)), player,
-            element("td", "rank-time", clockText(elapsedMs, true)));
-        return row;
+    table.displayedLevel = leaderboard.level;
+    const key = boardSession + "-" + leaderboard.level;
+    table.liveCursor = recalledBoard(key) || leaderboard.cursor;
+    table.nicknameRevision = leaderboard.nicknameRevision;
+    table.liveReconnect = table.liveCursor !== leaderboard.cursor;
+    rememberBoard(boardSession, leaderboard.level);
+    rememberBoard(key, table.liveCursor);
+    table.liveStatus.dataset.state = "ready";
+    table.liveStatus.textContent = "自動更新";
+    renderRankRows(table, leaderboard.scores);
+}
+
+function pollLeaderboard(table) {
+    if (table.board.hidden || table.publicScores.hidden || table.pending || !table.liveCursor
+        || table.root.dataset.phase !== "ready") return;
+    if (navigator.onLine === false) {
+        table.liveReconnect = true;
+        table.liveRequest = null;
+        table.liveStatus.dataset.state = "offline";
+        table.liveStatus.textContent = "已離線";
+        return;
+    }
+    if (table.liveRequest && Date.now() - table.liveRequest.started < 4500) return;
+    const token = ++table.liveToken;
+    table.liveRequest = { token, started: Date.now() };
+    table.trigger("live", {
+        token, level: table.displayedLevel, cursor: table.liveCursor, reconnect: Boolean(table.liveReconnect),
+        nicknameRevision: table.nicknameRevision,
     });
-    table.boardScores.tBodies[0].replaceChildren(...rows);
-    table.boardScores.hidden = !rows.length;
-    table.boardFeedback.classList.toggle("sr-only", Boolean(rows.length));
-    table.boardFeedback.textContent = rows.length ? `本關共顯示 ${rows.length} 筆成績` : "這一關還沒有過關紀錄。";
+}
+
+function applyLeaderboardUpdate(table, update) {
+    if (!update || update.token !== table.liveRequest?.token || update.level !== table.displayedLevel
+        || table.board.hidden || table.publicScores.hidden) return;
+    table.liveRequest = null;
+    if (update.error) {
+        table.liveReconnect = true;
+        table.liveStatus.dataset.state = "offline";
+        table.liveStatus.textContent = update.error;
+        return;
+    }
+    const resumed = table.liveReconnect;
+    table.liveReconnect = false;
+    table.liveCursor = update.cursor;
+    const nicknameChanged = update.nicknameRevision !== table.nicknameRevision;
+    table.nicknameRevision = update.nicknameRevision;
+    rememberBoard(boardSession + "-" + update.level, update.cursor);
+    table.liveStatus.dataset.state = "ready";
+    if (!update.scores) return;
+    const eventCount = update.eventIds.length;
+    const visibleNames = nicknameChanged && new Map([...table.boardScores.tBodies[0].rows].map(row =>
+        [row.dataset.player, row.querySelector("bdi").textContent]));
+    const visibleNameChanged = visibleNames && update.scores.some(({ playerId, name }) =>
+        visibleNames.has(playerId) && visibleNames.get(playerId) !== name);
+    if (update.reset) {
+        table.liveStatus.textContent = "已載入最新榜單";
+    } else if (eventCount) {
+        table.liveStatus.textContent = resumed ? `已接續 ${eventCount} 筆更新` : "榜單已更新";
+    } else if (visibleNameChanged) {
+        table.liveStatus.textContent = "暱稱已更新";
+    } else {
+        table.liveStatus.textContent = "自動更新";
+    }
+    table.liveStatus.dataset.eventIds = update.eventIds.join(",");
+    renderRankRows(table, update.scores, Boolean(eventCount));
+}
+
+function showBoardView(table, personal) {
+    table.publicScores.hidden = personal;
+    table.personalScores.hidden = !personal;
+    table.publicView.setAttribute("aria-pressed", String(!personal));
+    table.personalView.setAttribute("aria-pressed", String(personal));
+    table.liveRequest = null;
+    if (personal) {
+        table.personalTable.hidden = true;
+        table.personalRetry.hidden = true;
+        table.personalFeedback.textContent = "讀取個人成績中…";
+        sendAction(table, "personal");
+    } else {
+        requestLeaderboard(table);
+    }
+}
+
+function paintPersonal(table) {
+    const { personalScores = [], error } = table.data;
+    const rows = error ? [] : (personalScores ?? []);
+    table.personalTable.tBodies[0].replaceChildren(...rows.map(({ level, count, rank, elapsedMs }) => {
+        const row = document.createElement("tr");
+        const levelName = element("th", "", `第 ${level} 關`);
+        levelName.scope = "row";
+        levelName.append(element("span", "report-card-count", ` ${count} 張`));
+        row.append(levelName, element("td", "rank-time", clockText(elapsedMs, true)),
+            element("td", "personal-rank", `第 ${rank.toLocaleString("zh-TW")} 名`));
+        return row;
+    }));
+    table.personalTable.hidden = !rows.length;
+    table.personalRetry.hidden = !error;
+    table.personalFeedback.textContent = error || (rows.length ? "" : "過關後，就能在這裡看到各關的最佳成績。");
+}
+
+function paintAnalysis(table, resetSelection = false) {
+    const data = table.data.analysis;
+    const groups = (data?.groups ?? []).filter(group => Array.isArray(group.firstMisses));
+    const old = resetSelection ? data?.latestCount : Number(table.analysisCount.value);
+    table.analysisCount.replaceChildren(...groups.map(({ count }) => new Option(`${count} 張`, count)));
+    const selected = groups.find(group => group.count === old)
+        ?? groups.find(group => group.count === data?.latestCount) ?? groups[0];
+    table.analysisCount.hidden = !selected;
+    table.analysisSummary.hidden = Boolean(selected);
+    table.analysisMetrics.hidden = !selected;
+    if (!selected) return;
+    const { attempts, count, firstMisses } = selected;
+    table.analysisCount.value = count;
+    const failed = firstMisses.reduce((total, misses) => total + misses, 0);
+    const most = Math.max(...firstMisses);
+    const positions = firstMisses.flatMap((misses, index) => misses === most ? [index + 1] : []);
+    table.analysisPassed.textContent = `${attempts - failed}／${attempts} 次`;
+    table.analysisFirst.textContent = failed ? `第 ${positions.join("、")} 格` : "尚未出現錯位";
+    table.analysisDetail.hidden = !failed;
+    table.analysisDetail.textContent = !failed ? "" : positions.length > 1
+        ? `${failed} 次答錯，這幾格各出現 ${most} 次`
+        : `${failed} 次答錯中有 ${most} 次從這格開始`;
 }
 
 function changeDraft(table, label, target = null) {
@@ -469,19 +654,27 @@ function bindInput(table) {
     });
     table.nickname.addEventListener("input", () => { table.nicknameFeedback.textContent = ""; });
     table.boardLevel.addEventListener("change", () => requestLeaderboard(table));
+    table.analysisCount.addEventListener("change", () => paintAnalysis(table));
     root.addEventListener("click", event => {
         const button = event.target.closest("button");
         if (button === table.primary) sendAction(table, button.dataset.action);
         else if (button === table.openBoard) {
             table.surface.hidden = true;
             table.board.hidden = false;
+            slideIn(table.board);
             table.board.querySelector("h2").focus();
-            requestLeaderboard(table);
+            showBoardView(table, false);
         } else if (button === table.backFromBoard) {
             table.board.hidden = true;
             table.surface.hidden = false;
+            table.liveRequest = null;
+            rememberBoard(boardSession, null);
+            slideIn(table.surface, -16);
             table.openBoard.focus();
         } else if (button === table.retryBoard) requestLeaderboard(table);
+        else if (button === table.publicView && table.publicScores.hidden) showBoardView(table, false);
+        else if (button === table.personalView && table.personalScores.hidden) showBoardView(table, true);
+        else if (button === table.personalRetry) showBoardView(table, true);
         else if (button === table.verdictAction) {
             sendAction(table, table.data.passed ? "next" : "report");
         } else if (button === table.retry) sendAction(table, "retry");
@@ -634,6 +827,21 @@ function newTable(root) {
         boardLevel: find("#leaderboard-level"),
         boardScores: find(".leaderboard-scores"),
         boardFeedback: find(".leaderboard-feedback"),
+        liveStatus: find(".leaderboard-live"),
+        publicScores: find("#public-scores"),
+        publicView: find(".board-public"),
+        personalScores: find("#personal-scores"),
+        personalView: find(".board-personal"),
+        personalTable: find(".personal-table"),
+        personalFeedback: find(".personal-feedback"),
+        personalRetry: find(".personal-retry"),
+        analysis: find(".home-analysis"),
+        analysisCount: find("#analysis-count"),
+        analysisSummary: find(".analysis-summary"),
+        analysisMetrics: find(".analysis-metrics"),
+        analysisPassed: find(".analysis-passed"),
+        analysisFirst: find(".analysis-first"),
+        analysisDetail: find(".analysis-detail"),
         backFromBoard: find(".leaderboard-back"),
         retryBoard: find(".leaderboard-retry"),
         retry: find(".action-retry"),
@@ -655,12 +863,29 @@ function newTable(root) {
         correct: find(".correct-order"),
         layer: find(".animation-layer"),
         actionId: 0,
+        liveToken: 0,
         draft: [],
         moves: [],
         moveSequence: 0,
         suppressClick: 0,
     };
     bindInput(table);
+    const offline = () => pollLeaderboard(table);
+    const online = () => {
+        table.liveRequest = null;
+        table.liveReconnect = true;
+        pollLeaderboard(table);
+    };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
+    const watch = setInterval(() => {
+        if (root.isConnected) pollLeaderboard(table);
+        else {
+            clearInterval(watch);
+            window.removeEventListener("offline", offline);
+            window.removeEventListener("online", online);
+        }
+    }, 1000);
     return table;
 }
 
@@ -672,16 +897,21 @@ export default function renderTable({ parentElement, data, setTriggerValue }) {
     table.trigger = setTriggerValue;
     table.data = data;
     if (!previous?.connected && data.connected) table.nickname.value = data.nickname ?? "";
-    const profileAction = data.actionType === "nickname" || data.actionType === "leaderboard";
+    const profileAction = ["nickname", "leaderboard", "personal"].includes(data.actionType);
     const acknowledged = data.ack === table.pending;
     if (acknowledged) {
         table.pending = null;
         if (data.actionType === "leaderboard") paintLeaderboard(table);
+        if (data.actionType === "personal") paintPersonal(table);
         if (data.actionType === "nickname") {
             if (!data.error) table.nickname.value = data.nickname;
             table.nicknameFeedback.classList.toggle("has-error", Boolean(data.error));
             table.nicknameFeedback.textContent = data.error || (data.nickname ? "暱稱已儲存" : "已改用預設暱稱");
         }
+    }
+    applyLeaderboardUpdate(table, data.boardUpdate);
+    if (data.phase === "ready" && (!previous?.connected || previous.phase !== "ready")) {
+        paintAnalysis(table, true);
     }
     for (const error of root.querySelectorAll(".game-error, .report-error, .verdict-error")) {
         error.textContent = profileAction ? "" : data.error;
@@ -698,6 +928,14 @@ export default function renderTable({ parentElement, data, setTriggerValue }) {
     }
     if (previous?.phase === data.phase && previous.roundId === data.roundId) {
         syncAction(table);
+        if (!previous.connected && data.connected && data.phase === "ready" && recalledBoard(boardSession)) {
+            const level = Number(recalledBoard(boardSession));
+            table.surface.hidden = true;
+            table.board.hidden = false;
+            table.boardLevel.replaceChildren(new Option("", level));
+            table.boardLevel.value = level;
+            requestLeaderboard(table);
+        }
         if (data.reportOpen && table.report.hidden) showReport(table);
         if (acknowledged && data.actionType === "replay" && !data.error && data.replay && !table.report.hidden) {
             openReplay(table, data.replay);
@@ -714,12 +952,17 @@ export default function renderTable({ parentElement, data, setTriggerValue }) {
         table.started = performance.now() - (data.elapsedMs ?? 0);
     }
     const { phase } = data;
+    const homeCards = previous?.phase === "ready" && !table.surface.hidden && phase === "memorizing"
+        && !reducedMotion.matches
+        ? [...table.sequence.children].map(card => card.getBoundingClientRect()) : [];
     root.dataset.phase = phase;
+    if (phase !== "ready") table.nicknameFeedback.textContent = "";
     if (table.dialog.open) table.dialog.close();
     if (table.replayDialog.open) table.replayDialog.close();
     table.report.hidden = true;
     table.board.hidden = true;
     table.surface.hidden = false;
+    table.analysis.hidden = phase !== "ready";
     if (table.sequence.parentElement !== table.surface) {
         table.surface.querySelector(".table-actions").before(table.sequence);
     }
@@ -737,6 +980,16 @@ export default function renderTable({ parentElement, data, setTriggerValue }) {
     clearTimeout(table.unlock);
     if (phase === "ready" || phase === "memorizing") {
         showMemory(table, data.cards ?? [], data.count);
+        [...table.sequence.children].forEach((card, i) => {
+            const before = homeCards[i];
+            if (!before) return;
+            const after = card.getBoundingClientRect();
+            if (!after.width || !after.height) return;
+            card.animate([
+                { transformOrigin: "top left", transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${before.width / after.width}, ${before.height / after.height})` },
+                { transformOrigin: "top left", transform: "none" },
+            ], { duration: 320, easing: ease });
+        });
         table.readyToAnswer = false;
         if (phase === "memorizing") {
             table.unlock = setTimeout(() => {
@@ -750,6 +1003,7 @@ export default function renderTable({ parentElement, data, setTriggerValue }) {
                 top: 0, behavior: reducedMotion.matches ? "instant" : "smooth",
             });
         }
+        if (phase === "ready" && previous?.phase === "result") slideIn(table.surface, -16);
     } else if (phase === "answering") {
         table.counter.textContent = "已排 " + table.draft.length + " / " + data.count;
         void dealCards(table);

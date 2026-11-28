@@ -8,7 +8,7 @@
     </header>
     <section class="table-surface" aria-label="牌桌">
         <div class="sequence-heading">
-            <p class="home-intro">記住牌的順序。每過一關，多一張牌。</p>
+            <p class="home-intro">看牌、記住順序，再排回去。<br>每過一關，多一張牌。</p>
             <h2 hidden></h2>
             <span class="answer-count" hidden></span>
         </div>
@@ -17,6 +17,24 @@
             <button class="action action-primary" type="button">翻牌開始</button>
             <button class="action action-leaderboard" type="button" aria-controls="leaderboard-panel" disabled>排行榜</button>
         </div>
+        <section class="home-analysis" aria-labelledby="analysis-title" hidden>
+            <div class="analysis-heading">
+                <h2 id="analysis-title">自我分析</h2>
+                <select id="analysis-count" aria-label="選擇牌數" hidden></select>
+            </div>
+            <p class="analysis-summary">送出牌序後，就能查看作答統計。</p>
+            <dl class="analysis-metrics" aria-live="polite" hidden>
+                <div>
+                    <dt>全對次數</dt>
+                    <dd class="analysis-passed"></dd>
+                </div>
+                <div>
+                    <dt>最常從哪格開始排錯</dt>
+                    <dd class="analysis-first"></dd>
+                    <dd class="analysis-detail"></dd>
+                </div>
+            </dl>
+        </section>
         <form class="nickname-form">
             <div class="nickname-controls">
                 <label for="player-nickname">暱稱</label>
@@ -39,17 +57,33 @@
             <h2 id="leaderboard-title" tabindex="-1">排行榜</h2>
             <button class="action leaderboard-back" type="button">回首頁</button>
         </div>
-        <div class="leaderboard-toolbar">
-            <label for="leaderboard-level">關卡</label>
-            <select id="leaderboard-level" disabled></select>
+        <div class="board-views" role="group" aria-label="榜單檢視">
+            <button type="button" class="board-view board-public" aria-pressed="true" aria-controls="public-scores">分關榜單</button>
+            <button type="button" class="board-view board-personal" aria-pressed="false" aria-controls="personal-scores">我的各關最佳成績</button>
         </div>
-        <p class="leaderboard-feedback" role="status"></p>
-        <button class="action leaderboard-retry" type="button" hidden>重新讀取</button>
-        <table class="leaderboard-scores" hidden>
-            <caption class="sr-only">本關最快十筆成績</caption>
-            <thead><tr><th scope="col">名次</th><th scope="col">玩家</th><th scope="col">用時</th></tr></thead>
-            <tbody></tbody>
-        </table>
+        <div id="public-scores">
+            <div class="leaderboard-toolbar">
+                <label class="sr-only" for="leaderboard-level">關卡</label>
+                <select id="leaderboard-level" disabled></select>
+                <p class="leaderboard-live" role="status"></p>
+            </div>
+            <p class="leaderboard-feedback" role="status"></p>
+            <button class="action leaderboard-retry" type="button" hidden>重新讀取</button>
+            <table class="leaderboard-scores" hidden>
+                <caption class="sr-only">本關最快十筆成績</caption>
+                <thead><tr><th scope="col">名次</th><th scope="col">玩家</th><th scope="col">用時</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <div id="personal-scores" hidden>
+            <p class="personal-feedback" role="status"></p>
+            <button class="action personal-retry" type="button" hidden>重新讀取</button>
+            <table class="personal-table" hidden>
+                <caption class="sr-only">我的各關最佳成績</caption>
+                <thead><tr><th scope="col">關卡</th><th scope="col">最快用時</th><th scope="col">名次</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
     </section>
     <section class="table-surface round-report" aria-labelledby="report-title" hidden>
         <h2 id="report-title" tabindex="-1">本局紀錄</h2>
@@ -66,16 +100,16 @@
             </table>
             <p class="report-error" role="alert" hidden></p>
         </div>
+        <div class="table-actions report-actions">
+            <button class="action action-primary action-retry" type="button">再玩一次</button>
+            <button class="action action-home" type="button">回首頁</button>
+        </div>
         <section class="review" aria-labelledby="review-title">
             <h3 id="review-title">正確牌序</h3>
             <ol class="card-grid correct-order" aria-label="正確牌序"></ol>
             <h3>你的牌序</h3>
             <div class="report-order"></div>
         </section>
-        <div class="table-actions">
-            <button class="action action-primary action-retry" type="button">再玩一次</button>
-            <button class="action action-home" type="button">回首頁</button>
-        </div>
     </section>
     <dialog class="verdict-dialog" aria-labelledby="verdict-title">
         <h2 id="verdict-title"></h2>

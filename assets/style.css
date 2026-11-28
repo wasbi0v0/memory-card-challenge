@@ -25,8 +25,8 @@
 [data-testid="stAppDeployButton"] { display: none; }
 [data-testid="stMain"] { scrollbar-gutter: stable; scrollbar-color: var(--edge) var(--canvas); }
 [data-testid="stMainBlockContainer"] {
-    max-width: 55rem;
-    padding: clamp(2.4rem, 6vw, 4.2rem) clamp(.8rem, 4vw, 2.4rem) 4rem;
+    max-width: 59rem;
+    padding: clamp(2.2rem, 5vw, 3.8rem) clamp(.85rem, 4vw, 2.4rem) 3.7rem;
 }
 .st-key-card-table[data-stale="true"] { opacity: 1; }
 
@@ -250,7 +250,7 @@
     color: var(--muted);
 }
 .nickname-controls label { flex-shrink: 0; }
-.game-table :is(#player-nickname, #leaderboard-level) {
+.game-table :is(#player-nickname, #leaderboard-level, #analysis-count) {
     min-width: 0;
     min-height: 2.75rem;
     padding: .4rem .65rem;
@@ -267,8 +267,6 @@
 .game-table :is(.action-leaderboard, .nickname-save):disabled { color: var(--muted); cursor: default; }
 .stApp .game-table .nickname-feedback:not(:empty) { margin-top: .45rem; color: var(--accent); }
 
-.leaderboard-panel:not([hidden]) { animation: show-board 175ms cubic-bezier(.2, .76, .24, 1); }
-@keyframes show-board { from { transform: translateY(.4rem); } to { transform: translateY(0); } }
 .leaderboard-heading, .leaderboard-toolbar { display: flex; align-items: center; gap: .65rem; }
 .leaderboard-heading { justify-content: space-between; margin-bottom: 1rem; }
 .stApp .game-table .leaderboard-heading h2 { font-size: 1.65rem; }
@@ -282,7 +280,7 @@
     color: var(--muted);
 }
 .stApp .game-table :is(.nickname-feedback, .leaderboard-feedback).has-error { color: #f6bba3; }
-.leaderboard-scores {
+:is(.leaderboard-scores, .personal-table) {
     width: 100%;
     margin-top: .85rem;
     border-collapse: collapse;
@@ -290,13 +288,13 @@
     font-size: 1rem;
     font-variant-numeric: tabular-nums;
 }
-.leaderboard-scores :is(th, td) {
+:is(.leaderboard-scores, .personal-table) :is(th, td) {
     padding: .7rem .45rem;
     border-bottom: 1px solid var(--edge);
     text-align: center;
     vertical-align: middle;
 }
-.leaderboard-scores th { color: var(--muted); font-weight: 650; }
+:is(.leaderboard-scores, .personal-table) thead th { color: var(--muted); font-weight: 650; }
 .leaderboard-scores th:is(:first-child, :last-child) { width: 27%; }
 .rank-profile { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .25rem .45rem; }
 .rank-profile bdi { min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
@@ -311,6 +309,130 @@
     font-size: .88rem;
     font-weight: 750;
 }
+
+/* Home keeps the deck and the two entry actions together, with the analysis beneath. */
+.game-table[data-phase="ready"] > .table-surface:first-of-type:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(15rem, .86fr) minmax(0, 1.14fr);
+    grid-template-areas: "intro cards" "actions cards" "analysis analysis" "profile profile";
+    align-items: center;
+    gap: clamp(.85rem, 2.7vw, 1.65rem) clamp(1rem, 4vw, 2.8rem);
+    padding: clamp(1rem, 3.5vw, 2.15rem);
+}
+.game-table[data-phase="ready"] > .table-surface > .sequence-heading {
+    grid-area: intro;
+    margin: 0;
+    align-self: end;
+}
+.stApp .game-table .home-intro {
+    font-size: clamp(1rem, 2vw, 1.19rem);
+    line-height: 1.65;
+    color: var(--ink);
+}
+.game-table[data-phase="ready"] > .table-surface > .sequence {
+    grid-area: cards;
+    align-self: stretch;
+    align-items: center;
+    min-height: clamp(7.6rem, 17vw, 12.8rem);
+    gap: .2rem;
+    padding-inline: 6%;
+}
+.game-table[data-phase="ready"] .sequence .slot { aspect-ratio: 3 / 4; border-radius: .62rem; }
+.game-table[data-phase="ready"] .sequence .slot:nth-child(1) { transform: translate(.4rem, .75rem) rotate(-13deg); }
+.game-table[data-phase="ready"] .sequence .slot:nth-child(2) { transform: translate(.17rem, .2rem) rotate(-7deg); }
+.game-table[data-phase="ready"] .sequence .slot:nth-child(3) { transform: translateY(-.3rem); z-index: 2; }
+.game-table[data-phase="ready"] .sequence .slot:nth-child(4) { transform: translate(-.17rem, .2rem) rotate(7deg); z-index: 1; }
+.game-table[data-phase="ready"] .sequence .slot:nth-child(5) { transform: translate(-.4rem, .75rem) rotate(13deg); }
+.game-table[data-phase="ready"] .sequence .slot:nth-child(3) .card-back {
+    border-color: #dbbc89;
+    background: #3b4760;
+}
+.game-table[data-phase="ready"] .sequence .slot:nth-child(3) .card-back::before { border-color: #ddbd8570; }
+.game-table[data-phase="ready"] .sequence .slot-number { color: #cbd8ea; }
+.game-table[data-phase="ready"] > .table-surface > .table-actions {
+    grid-area: actions;
+    justify-content: flex-start;
+    align-self: start;
+    flex-wrap: wrap;
+    margin: 0;
+}
+.game-table[data-phase="ready"] > .table-surface > .game-error { grid-column: 1 / -1; margin: 0; }
+.game-table[data-phase="ready"] .nickname-form {
+    grid-area: profile;
+    margin: 0;
+    padding-top: 1rem;
+    text-align: left;
+}
+.game-table[data-phase="ready"] .nickname-controls { justify-content: flex-start; }
+.game-table .nickname-feedback:empty { display: none; }
+.home-analysis {
+    grid-area: analysis;
+    min-width: 0;
+    border: 1px solid #465a73;
+    border-inline-start: 3px solid #c9a475;
+    border-radius: .74rem;
+    padding: clamp(.85rem, 2.5vw, 1.3rem);
+    background: #152337;
+}
+.analysis-heading { display: flex; justify-content: space-between; gap: .65rem; align-items: center; }
+.stApp .game-table .analysis-summary { margin-top: .5rem; color: var(--muted); }
+.analysis-metrics {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: .8rem;
+    margin: .85rem 0 0;
+}
+.analysis-metrics > div {
+    min-width: 0;
+    border-top: 1px solid #40546d;
+    padding-block-start: .6rem;
+}
+.analysis-metrics dt, .analysis-detail {
+    color: var(--muted);
+    font-size: .9rem;
+    line-height: 1.5;
+}
+.analysis-metrics dd { margin: .22rem 0 0; }
+.analysis-passed, .analysis-first {
+    color: var(--ink);
+    font-size: clamp(1.2rem, 3vw, 1.65rem);
+    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+    line-height: 1.25;
+}
+.analysis-first { color: var(--timer); }
+
+.board-views { display: flex; gap: .35rem; margin-bottom: 1.25rem; border-bottom: 1px solid var(--edge); }
+.board-view {
+    min-height: 2.95rem;
+    padding: .5rem .9rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: .98rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.board-view:hover { color: var(--ink); }
+.board-view[aria-pressed="true"] { border-bottom-color: var(--timer); color: var(--ink); }
+.leaderboard-toolbar { justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.stApp .game-table .leaderboard-live { font-size: .88rem; color: var(--muted); }
+.leaderboard-live:not(:empty)::before {
+    content: "";
+    display: inline-block;
+    width: .4rem;
+    height: .4rem;
+    margin-inline-end: .4rem;
+    border-radius: 50%;
+    background: var(--accent);
+    vertical-align: .1em;
+}
+.leaderboard-live[data-state="offline"]::before { background: var(--timer); }
+.stApp .game-table .personal-feedback:not(:empty) { padding: .9rem 0; color: var(--muted); }
+.personal-table tbody th { color: var(--ink); font-weight: 650; }
+.personal-rank { font-weight: 750; white-space: nowrap; }
+.report-actions { justify-content: flex-start; flex-wrap: wrap; }
 
 .card-tray {
     margin-top: clamp(.85rem, 2.4vw, 1.5rem);
@@ -524,6 +646,15 @@ button.playing-card.is-dragging { opacity: .33; }
     .game-table .review-card,
     .dealt-card { border-radius: .54rem; }
     .playing-card { border-radius: .48rem; }
+    .game-table[data-phase="ready"] > .table-surface:first-of-type:not([hidden]) {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "intro" "cards" "actions" "analysis" "profile";
+        gap: 1rem;
+    }
+    .game-table[data-phase="ready"] > .table-surface > .sequence { min-height: 7rem; padding-inline: 4%; }
+    .game-table[data-phase="ready"] > .table-surface > .table-actions > button { flex: 1 1 auto; }
+    .board-view { padding-inline: .55rem; }
+    .personal-table { font-size: .93rem; }
 }
 @media (max-width: 360px) {
     .round-times .report-elapsed { padding-inline: 0; font-size: .875rem; letter-spacing: -.02em; }

@@ -11,6 +11,25 @@ from .game import FIRST_LEVEL_SIZE, Challenge
 
 FLIP_SECONDS = 0.42
 DEFAULT_PREFIX = "memory-card-challenge:v3"
+RANKING_EVENT_LIMIT = 512
+UPDATE_RANKING = """
+local changed = redis.call('ZADD', KEYS[1], 'LT', 'CH', ARGV[2], ARGV[1])
+if changed == 1 then
+    redis.call('XADD', KEYS[2], 'MAXLEN', '~', ARGV[3], '*',
+               'player', ARGV[1], 'elapsed_ms', ARGV[2])
+end
+return changed
+"""
+UPDATE_NICKNAME = """
+local previous = redis.call('HGET', KEYS[1], ARGV[1]) or ''
+if previous == ARGV[2] then return end
+if ARGV[2] == '' then
+    redis.call('HDEL', KEYS[1], ARGV[1])
+else
+    redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+end
+redis.call('INCR', KEYS[2])
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,9 +91,73 @@ class RedisGame:
     def _leaderboard_key(self, level: int) -> str:
         return f"{self.prefix}:leaderboard:{level}"
 
+    def _ranking_events_key(self, level: int) -> str:
+        return f"{self.prefix}:ranking-events:{level}"
+
+    def _analysis_key(self, player_id: str) -> str:
+        return f"{self.prefix}:analysis:v2:{player_id}"
+
+    def _nickname_revision_key(self) -> str:
+        return f"{self.prefix}:nickname-revision"
+
+    def nickname_revision(self) -> int:
+        return int(self.client.get(self._nickname_revision_key()) or 0)
+
     def top_scores(self, level: int) -> list[tuple[str, int]]:
         scores = self.client.zrange(self._leaderboard_key(level), 0, 9, withscores=True)
         return [(player_id, int(elapsed_ms)) for player_id, elapsed_ms in scores]
+
+    def leaderboard_snapshot(self, level: int) -> tuple[list[tuple[str, int]], str]:
+        # Keep the rows and their event cursor at the same point in time.
+        with self.client.pipeline() as snapshot:
+            snapshot.zrange(self._leaderboard_key(level), 0, 9, withscores=True)
+            snapshot.xrevrange(self._ranking_events_key(level), count=1)
+            scores, latest = snapshot.execute()
+        return [(player, int(elapsed)) for player, elapsed in scores], latest[0][0] if latest else "0-0"
+
+    def ranking_changes(self, level: int, after: str) -> list[tuple[str, dict[str, str]]]:
+        events, _ = self.leaderboard_updates(level, after)
+        return events
+
+    def leaderboard_updates(self, level: int, after: str) -> tuple[list[tuple[str, dict[str, str]]], int]:
+        with self.client.pipeline(transaction=False) as updates:
+            updates.xread({self._ranking_events_key(level): after}, count=64)
+            updates.get(self._nickname_revision_key())
+            events, revision = updates.execute()
+        return (events[0][1] if events else []), int(revision or 0)
+
+    def ranking_cursor_expired(self, level: int, after: str) -> bool:
+        info = self.client.xinfo_stream(self._ranking_events_key(level))
+        first = info["first-entry"]
+        if not first or info["entries-added"] == info["length"]:
+            return False
+        return tuple(map(int, after.split("-"))) < tuple(map(int, first[0].split("-")))
+
+    def personal_scores(self, player_id: str, levels: range) -> list[dict]:
+        with self.client.pipeline(transaction=False) as batch:
+            for level in levels:
+                batch.zrank(self._leaderboard_key(level), player_id, withscore=True)
+            results = batch.execute()
+        return [
+            {"level": level, "count": FIRST_LEVEL_SIZE + level - 1,
+             "rank": int(result[0]) + 1, "elapsedMs": int(result[1])}
+            for level, result in zip(levels, results) if result is not None and result != []
+        ]
+
+    def player_analysis(self, player_id: str | None) -> dict:
+        if not player_id:
+            return {"latestCount": None, "groups": []}
+        values = self.client.hgetall(self._analysis_key(player_id))
+        groups = []
+        for field, attempts in values.items():
+            if field.startswith("attempts:"):
+                count = int(field.split(":")[1])
+                first_misses = [
+                    int(values.get(f"first:{count}:{position}", 0)) for position in range(1, count + 1)
+                ]
+                groups.append({"count": count, "attempts": int(attempts), "firstMisses": first_misses})
+        return {"latestCount": int(values["latest"]) if groups else None,
+                "groups": sorted(groups, key=lambda group: group["count"])}
 
     def leaderboard_levels(self) -> range:
         keys = self.client.scan_iter(match=f"{self.prefix}:leaderboard:*")
@@ -93,11 +176,8 @@ class RedisGame:
         name = value.strip()
         if len(name) > 16 or (name and not name.isprintable()):
             raise ValueError("暱稱最多 16 個字，請使用可顯示的字元。")
-        key = f"{self.prefix}:nicknames"
-        if name:
-            self.client.hset(key, player_id, name)
-        else:
-            self.client.hdel(key, player_id)
+        self.client.eval(UPDATE_NICKNAME, 2, f"{self.prefix}:nicknames", self._nickname_revision_key(),
+                         player_id, name)
         return name
 
     @staticmethod
@@ -234,9 +314,22 @@ class RedisGame:
                             })
                         if player_id and current and current.phase == "answering" and updated.phase == "result":
                             result = updated.results[-1]
+                            count = len(result.cards)
+                            analysis = self._analysis_key(player_id)
+                            transaction.hincrby(analysis, f"attempts:{count}", 1)
+                            transaction.hset(analysis, "latest", count)
+                            first_miss = next(
+                                (position for position, (card, label) in
+                                 enumerate(zip(result.cards, result.order), 1) if card.label != label),
+                                None,
+                            )
+                            if first_miss is not None:
+                                transaction.hincrby(analysis, f"first:{count}:{first_miss}", 1)
                             if result.passed:
-                                transaction.zadd(
-                                    self._leaderboard_key(updated.level), {player_id: result.elapsed_ms}, lt=True,
+                                transaction.eval(
+                                    UPDATE_RANKING, 2, self._leaderboard_key(updated.level),
+                                    self._ranking_events_key(updated.level), player_id, result.elapsed_ms,
+                                    RANKING_EVENT_LIMIT,
                                 )
                     transaction.execute()
                     return updated

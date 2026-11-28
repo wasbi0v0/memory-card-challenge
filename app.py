@@ -1,6 +1,7 @@
 from dataclasses import asdict
 from os import getenv
 from pathlib import Path
+from re import fullmatch
 from time import time
 from uuid import UUID
 
@@ -34,22 +35,64 @@ def game_store(url: str) -> RedisGame:
     return RedisGame(client)
 
 
+def leaderboard_rows(store: RedisGame, scores: list[tuple[str, int]], player_id: str | None) -> list[dict]:
+    names = store.nicknames([ranked_player for ranked_player, _ in scores])
+    return [
+        {"playerId": ranked_player, "name": names.get(ranked_player, f"玩家 {ranked_player[:4].upper()}"),
+         "elapsedMs": elapsed_ms, "isYou": ranked_player == player_id}
+        for ranked_player, elapsed_ms in scores
+    ]
+
+
 def leaderboard_data(store: RedisGame, level: object, player_id: str | None) -> dict:
     levels = store.leaderboard_levels()
     if type(level) is not int or level not in levels:
         raise ValueError("請選擇榜單上的關卡。")
-    scores = store.top_scores(level)
-    names = store.nicknames([ranked_player for ranked_player, _ in scores])
+    scores, cursor = store.leaderboard_snapshot(level)
+    nickname_revision = store.nickname_revision()
     return {
         "level": level,
         "levels": list(levels),
-        "scores": [
-            {"name": names.get(ranked_player, f"玩家 {ranked_player[:4].upper()}"),
-             "elapsedMs": elapsed_ms, "isYou": ranked_player == player_id}
-            for ranked_player, elapsed_ms in scores
-        ],
+        "cursor": cursor,
+        "nicknameRevision": nickname_revision,
+        "scores": leaderboard_rows(store, scores, player_id),
     }
 
+
+def refresh_leaderboard() -> None:
+    request = st.session_state[TABLE_KEY].get("live")
+    if not isinstance(request, dict):
+        return
+    token, level, cursor = (request.get(key) for key in ("token", "level", "cursor"))
+    board = st.session_state.get("leaderboard")
+    if (type(token) is not int or not board or type(level) is not int or level != board["level"]
+            or st.session_state.get("saved_run") is not None
+            or not isinstance(cursor, str) or not fullmatch(r"[0-9]{1,20}-[0-9]{1,20}", cursor)):
+        return
+    update = {"token": token, "level": level, "cursor": cursor, "eventIds": []}
+    try:
+        store = game_store(getenv("MEMORY_CARD_REDIS_URL", LOCAL_REDIS))
+        events, nickname_revision = store.leaderboard_updates(level, cursor)
+        update["nicknameRevision"] = nickname_revision
+        if events and store.ranking_cursor_expired(level, cursor):
+            scores, update["cursor"] = store.leaderboard_snapshot(level)
+            update["scores"] = leaderboard_rows(store, scores, st.session_state.get("player_id"))
+            update["reset"] = True
+        elif events:
+            update["cursor"] = events[-1][0]
+            update["eventIds"] = [event_id for event_id, _ in events]
+            update["scores"] = leaderboard_rows(store, store.top_scores(level), st.session_state.get("player_id"))
+        elif st.session_state.get("live_error") or request.get("reconnect") is True:
+            # On reconnect, a full snapshot also handles a stream reset or a missing cursor.
+            scores, update["cursor"] = store.leaderboard_snapshot(level)
+            update["scores"] = leaderboard_rows(store, scores, st.session_state.get("player_id"))
+        elif nickname_revision != request.get("nicknameRevision", board.get("nicknameRevision", 0)):
+            update["scores"] = leaderboard_rows(store, store.top_scores(level), st.session_state.get("player_id"))
+        st.session_state.live_error = False
+    except RedisError:
+        st.session_state.live_error = True
+        update["error"] = "榜單暫時離線，連線後會繼續更新。"
+    st.session_state.board_update = update
 
 def report_rounds(store: RedisGame, run: SavedRun) -> list[dict]:
     moves = store.round_move_counts(run)
@@ -87,11 +130,16 @@ def apply_action() -> None:
                 raise ValueError("尚未連線，請再試一次。")
             player_id = st.session_state.get("player_id")
 
-        if action in {"leaderboard", "nickname"}:
+        if action in {"leaderboard", "personal", "nickname"}:
             if st.session_state.get("saved_run") is not None:
                 raise ValueError("回首頁後就能使用這個功能。")
             if action == "leaderboard":
                 st.session_state.leaderboard = leaderboard_data(store, event.get("level"), player_id)
+                st.session_state.board_update = None
+            elif action == "personal":
+                if not player_id:
+                    raise ValueError("請重新整理後再查看個人成績。")
+                st.session_state.personal_scores = store.personal_scores(player_id, store.leaderboard_levels())
             else:
                 if not player_id:
                     raise ValueError("請重新整理後再儲存暱稱。")
@@ -102,6 +150,8 @@ def apply_action() -> None:
         st.session_state.identity = identity
         st.session_state.player_id = player_id
         st.session_state.saved_run = run
+        if run is None and action in {"attach", "home"}:
+            st.session_state.first_miss_analysis = store.player_analysis(player_id)
 
         if action in {"attach", "home", "retry", "next", "start"}:
             st.session_state.report_rounds = None
@@ -142,7 +192,22 @@ def table_data(run: SavedRun | None) -> dict:
         "actionType": st.session_state.get("action_type"),
     }
     if run is None:
-        data.update(nickname=st.session_state.get("nickname", ""), leaderboard=st.session_state.get("leaderboard"))
+        analysis = st.session_state.get("first_miss_analysis")
+        if analysis is None and data["connected"]:
+            # A session can stay open while Streamlit reloads the application.
+            try:
+                store = game_store(getenv("MEMORY_CARD_REDIS_URL", LOCAL_REDIS))
+                analysis = store.player_analysis(st.session_state.get("player_id"))
+                st.session_state.first_miss_analysis = analysis
+            except RedisError:
+                pass
+        data.update(
+            nickname=st.session_state.get("nickname", ""),
+            leaderboard=st.session_state.get("leaderboard"),
+            boardUpdate=st.session_state.get("board_update"),
+            personalScores=st.session_state.get("personal_scores"),
+            analysis=analysis,
+        )
         return data
 
     ended = run.phase in {"result", "interrupted"}
@@ -184,4 +249,5 @@ card_table(
     key=TABLE_KEY,
     data=table_data(st.session_state.get("saved_run")),
     on_action_change=apply_action,
+    on_live_change=refresh_leaderboard,
 )

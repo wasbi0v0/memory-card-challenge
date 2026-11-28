@@ -36,10 +36,11 @@ class RedisGameTests(unittest.TestCase):
         key = f"{self.prefix}:run:{run.id}:round:{level}:events"
         return [json.loads(fields["step"]) for _, fields in self.client.xrange(key)]
 
-    def submit_score(self, run, tab, player_id, elapsed_ms, *, passed=True):
-        order = [card.label for card in run.cards]
-        if not passed:
-            order.reverse()
+    def submit_score(self, run, tab, player_id, elapsed_ms, *, passed=True, order=None):
+        if order is None:
+            order = [card.label for card in run.cards]
+            if not passed:
+                order.reverse()
         return self.game.apply(tab, PAGE, {
             "type": "submit", "roundId": run.round_id, "id": 1, "order": order,
             "moves": [{"seq": index, "order": order[:index]} for index in range(1, len(order) + 1)],
@@ -67,6 +68,94 @@ class RedisGameTests(unittest.TestCase):
         self.assertEqual([step["action"] for step in self.stream_events(saved, 1)].count("submit"), 1)
         self.assertEqual(reopened.round_move_counts(saved), [5])
         self.assertEqual(reopened.top_scores(1), [("player", 5_580)])
+        self.assertEqual(reopened.player_analysis("player")["groups"], [
+            {"count": 5, "attempts": 1, "firstMisses": [0, 0, 0, 0, 0]},
+        ])
+        self.assertEqual(len(reopened.ranking_changes(1, "0-0")), 1)
+
+    def test_ranking_cursor_catches_up_only_on_new_bests(self):
+        self.submit_score(self.start_answering("first"), "first", "player", 10_200)
+        scores, cursor = self.game.leaderboard_snapshot(1)
+        self.assertEqual(scores, [("player", 10_200)])
+        self.submit_score(self.start_answering("slow"), "slow", "player", 11_000)
+        self.submit_score(self.start_answering("equal"), "equal", "player", 10_200)
+        self.submit_score(self.start_answering("failed"), "failed", "player", 7_000, passed=False)
+        self.assertEqual(self.game.ranking_changes(1, cursor), [])
+        self.submit_score(self.start_answering("fast"), "fast", "player", 8_800)
+        self.submit_score(self.start_answering("faster"), "faster", "player", 7_600)
+        events = self.game.ranking_changes(1, cursor)
+        self.assertEqual([int(event["elapsed_ms"]) for _, event in events], [8_800, 7_600])
+        self.assertEqual(self.game.leaderboard_snapshot(1), ([("player", 7_600)], events[-1][0]))
+        self.assertEqual(self.game.ranking_changes(1, events[-1][0]), [])
+        self.assertEqual(self.game.ranking_changes(2, "0-0"), [])
+
+    def test_personal_scores_include_rank_beyond_public_top_ten(self):
+        for level in (1, 2):
+            self.client.zadd(self.game._leaderboard_key(level), {
+                f"player-{n}": n * 100 for n in range(1, 24)
+            })
+        self.assertEqual(self.game.personal_scores("player-23", range(1, 4)), [
+            {"level": 1, "count": 5, "rank": 23, "elapsedMs": 2_300},
+            {"level": 2, "count": 6, "rank": 23, "elapsedMs": 2_300},
+        ])
+        self.assertNotIn("player-23", dict(self.game.top_scores(1)))
+
+    def test_nickname_updates_without_changing_score_events(self):
+        self.submit_score(self.start_answering(), TAB, "player", 6_000)
+        scores, cursor = self.game.leaderboard_snapshot(1)
+        self.assertEqual(self.game.leaderboard_updates(1, cursor), ([], 0))
+
+        self.game.save_nickname("player", "新暱稱")
+        self.assertEqual(self.game.leaderboard_updates(1, cursor), ([], 1))
+        self.assertEqual(self.game.nicknames(["player"]), {"player": "新暱稱"})
+        self.game.save_nickname("player", " 新暱稱 ")
+        self.assertEqual(self.game.nickname_revision(), 1)
+
+        self.game.save_nickname("player", "")
+        self.assertEqual(self.game.leaderboard_updates(1, cursor), ([], 2))
+        self.assertEqual(self.game.nicknames(["player"]), {})
+        self.assertEqual(self.game.leaderboard_snapshot(1), (scores, cursor))
+
+    def test_old_cursor_is_detected_after_ranking_events_are_trimmed(self):
+        self.submit_score(self.start_answering("first"), "first", "player", 10_000)
+        _, previous = self.game.leaderboard_snapshot(1)
+        self.submit_score(self.start_answering("next"), "next", "player", 9_000)
+        _, latest = self.game.leaderboard_snapshot(1)
+        self.assertFalse(self.game.ranking_cursor_expired(1, previous))
+        self.client.xtrim(self.game._ranking_events_key(1), maxlen=1, approximate=False)
+        self.assertTrue(self.game.ranking_cursor_expired(1, previous))
+        self.assertFalse(self.game.ranking_cursor_expired(1, latest))
+
+    def test_player_analysis_separates_card_counts_and_ignores_interrupted_round(self):
+        first = self.submit_score(self.start_answering(), TAB, "player", 6_000)
+        second = self.game.apply(TAB, PAGE, {"type": "next", "roundId": first.round_id}, now=110)
+        second = self.game.apply(TAB, PAGE, {"type": "begin", "roundId": second.round_id}, now=111)
+        answer = [card.label for card in second.cards]
+        shifted = [answer[0], *answer[2:], answer[1]]
+        self.submit_score(second, TAB, "player", 4_000, order=shifted)
+        self.submit_score(second, TAB, "player", 4_000, order=shifted)
+        self.submit_score(self.start_answering("wrong"), "wrong", "player", 5_000, passed=False)
+        self.start_answering("interrupted")
+        self.game.apply("interrupted", "new-page", {"type": "attach"}, now=110, player_id="player")
+        self.assertEqual(self.game.player_analysis("player"), {
+            "latestCount": 5,
+            "groups": [
+                {"count": 5, "attempts": 2, "firstMisses": [1, 0, 0, 0, 0]},
+                {"count": 6, "attempts": 1, "firstMisses": [0, 1, 0, 0, 0, 0]},
+            ],
+        })
+        self.assertEqual(self.game.player_analysis("other"), {"latestCount": None, "groups": []})
+
+    def test_old_position_totals_are_kept_separate_from_first_misses(self):
+        old_key = f"{self.prefix}:analysis:player"
+        old_counts = {"latest": "5", "attempts:5": "3", "miss:5:2": "3", "miss:5:3": "3"}
+        self.client.hset(old_key, mapping=old_counts)
+        self.assertEqual(self.game.player_analysis("player"), {"latestCount": None, "groups": []})
+        self.submit_score(self.start_answering(), TAB, "player", 5_000, passed=False)
+        self.assertEqual(self.game.player_analysis("player")["groups"], [
+            {"count": 5, "attempts": 1, "firstMisses": [1, 0, 0, 0, 0]},
+        ])
+        self.assertEqual(self.client.hgetall(old_key), old_counts)
 
     def test_leaderboard_keeps_the_fastest_pass_for_each_player_and_level(self):
         first = self.start_answering("first-tab")
