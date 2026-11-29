@@ -20,7 +20,20 @@ W10 Redis 個人小專題。一款用 Python 和 Streamlit 製作的記憶遊戲
 - 「我的各關最佳成績」一次列出已過關的最快用時及個人順位，包含前十名以外的名次。
 - 首頁「自我分析」按牌數顯示全對次數與最常從哪格開始排錯。若正確順序是 `A B C D E`，送出 `A C D E B`，這次只為第 2 格加一次。重新整理中止的關卡不計入統計。
 
-首個錯位統計從新版規則啟用後的第一次正式送出開始累計。先前各格的錯誤總數無法還原每次答錯的第一個位置。
+每位玩家的首個錯位統計存於 `memory-card:first-error:<玩家ID>`。欄位 `attempts:5` 是 5 張牌的作答次數，`first:5:2` 是首個錯位發生在第 2 格的次數。
+
+### Redis Key 對照
+
+| Key | 類型 | 內容 |
+| --- | --- | --- |
+| `memory-card:tab:<分頁ID>` | String | 分頁目前的對局 ID |
+| `memory-card:run:<對局ID>` | Hash | 對局進度與結果 |
+| `memory-card:run:<對局ID>:replay:<關卡>` | Stream | 該關的操作與送出紀錄 |
+| `memory-card:rank:<關卡>` | Sorted Set | 該關每位玩家的最快通關毫秒數 |
+| `memory-card:rank:<關卡>:events` | Stream | 該關新增或刷新的最佳成績 |
+| `memory-card:names` | Hash | 玩家 ID 與暱稱 |
+| `memory-card:names:version` | String | 暱稱更新次數 |
+| `memory-card:first-error:<玩家ID>` | Hash | 該玩家依牌數累積的首次排錯位置 |
 
 ## Redis 用途
 

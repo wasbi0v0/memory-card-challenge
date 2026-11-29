@@ -10,7 +10,7 @@ from .deck import Card, draw_deck
 from .game import FIRST_LEVEL_SIZE, Challenge
 
 FLIP_SECONDS = 0.42
-DEFAULT_PREFIX = "memory-card-challenge:v3"
+DEFAULT_PREFIX = "memory-card"
 RANKING_EVENT_LIMIT = 512
 UPDATE_RANKING = """
 local changed = redis.call('ZADD', KEYS[1], 'LT', 'CH', ARGV[2], ARGV[1])
@@ -86,19 +86,19 @@ class RedisGame:
         return f"{self.prefix}:run:{run_id}"
 
     def _stream_key(self, run: SavedRun, level: int) -> str:
-        return f"{self._run_key(run.id)}:round:{level}:events"
+        return f"{self._run_key(run.id)}:replay:{level}"
 
     def _leaderboard_key(self, level: int) -> str:
-        return f"{self.prefix}:leaderboard:{level}"
+        return f"{self.prefix}:rank:{level}"
 
     def _ranking_events_key(self, level: int) -> str:
-        return f"{self.prefix}:ranking-events:{level}"
+        return f"{self._leaderboard_key(level)}:events"
 
     def _analysis_key(self, player_id: str) -> str:
-        return f"{self.prefix}:analysis:v2:{player_id}"
+        return f"{self.prefix}:first-error:{player_id}"
 
     def _nickname_revision_key(self) -> str:
-        return f"{self.prefix}:nickname-revision"
+        return f"{self.prefix}:names:version"
 
     def nickname_revision(self) -> int:
         return int(self.client.get(self._nickname_revision_key()) or 0)
@@ -160,14 +160,15 @@ class RedisGame:
                 "groups": sorted(groups, key=lambda group: group["count"])}
 
     def leaderboard_levels(self) -> range:
-        keys = self.client.scan_iter(match=f"{self.prefix}:leaderboard:*")
-        highest = max((int(key.rsplit(":", 1)[-1]) for key in keys), default=0)
+        prefix = f"{self.prefix}:rank:"
+        levels = (key.removeprefix(prefix) for key in self.client.scan_iter(match=f"{prefix}*"))
+        highest = max((int(level) for level in levels if level.isdecimal()), default=0)
         return range(1, max(2, highest + 1) + 1)
 
     def nicknames(self, player_ids: list[str]) -> dict[str, str]:
         if not player_ids:
             return {}
-        names = self.client.hmget(f"{self.prefix}:nicknames", player_ids)
+        names = self.client.hmget(f"{self.prefix}:names", player_ids)
         return {player_id: name for player_id, name in zip(player_ids, names) if name}
 
     def save_nickname(self, player_id: str, value: object) -> str:
@@ -176,7 +177,7 @@ class RedisGame:
         name = value.strip()
         if len(name) > 16 or (name and not name.isprintable()):
             raise ValueError("暱稱最多 16 個字，請使用可顯示的字元。")
-        self.client.eval(UPDATE_NICKNAME, 2, f"{self.prefix}:nicknames", self._nickname_revision_key(),
+        self.client.eval(UPDATE_NICKNAME, 2, f"{self.prefix}:names", self._nickname_revision_key(),
                          player_id, name)
         return name
 

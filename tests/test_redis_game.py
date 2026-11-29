@@ -33,7 +33,7 @@ class RedisGameTests(unittest.TestCase):
         return self.game.apply(tab, PAGE, {"type": "begin", "roundId": run.round_id}, now=101)
 
     def stream_events(self, run, level):
-        key = f"{self.prefix}:run:{run.id}:round:{level}:events"
+        key = f"{self.prefix}:run:{run.id}:replay:{level}"
         return [json.loads(fields["step"]) for _, fields in self.client.xrange(key)]
 
     def submit_score(self, run, tab, player_id, elapsed_ms, *, passed=True, order=None):
@@ -88,6 +88,9 @@ class RedisGameTests(unittest.TestCase):
         self.assertEqual(self.game.leaderboard_snapshot(1), ([("player", 7_600)], events[-1][0]))
         self.assertEqual(self.game.ranking_changes(1, events[-1][0]), [])
         self.assertEqual(self.game.ranking_changes(2, "0-0"), [])
+        self.assertEqual(list(self.game.leaderboard_levels()), [1, 2])
+        self.client.xadd(f"{self.prefix}:rank:99:events", {"elapsed_ms": "7600"})
+        self.assertEqual(list(self.game.leaderboard_levels()), [1, 2])
 
     def test_personal_scores_include_rank_beyond_public_top_ten(self):
         for level in (1, 2):
@@ -146,16 +149,13 @@ class RedisGameTests(unittest.TestCase):
         })
         self.assertEqual(self.game.player_analysis("other"), {"latestCount": None, "groups": []})
 
-    def test_old_position_totals_are_kept_separate_from_first_misses(self):
-        old_key = f"{self.prefix}:analysis:player"
-        old_counts = {"latest": "5", "attempts:5": "3", "miss:5:2": "3", "miss:5:3": "3"}
-        self.client.hset(old_key, mapping=old_counts)
-        self.assertEqual(self.game.player_analysis("player"), {"latestCount": None, "groups": []})
+    def test_first_mismatch_totals_are_saved_under_the_player_analysis_key(self):
         self.submit_score(self.start_answering(), TAB, "player", 5_000, passed=False)
         self.assertEqual(self.game.player_analysis("player")["groups"], [
             {"count": 5, "attempts": 1, "firstMisses": [1, 0, 0, 0, 0]},
         ])
-        self.assertEqual(self.client.hgetall(old_key), old_counts)
+        key = f"{self.prefix}:first-error:player"
+        self.assertEqual(self.client.hgetall(key), {"latest": "5", "attempts:5": "1", "first:5:1": "1"})
 
     def test_leaderboard_keeps_the_fastest_pass_for_each_player_and_level(self):
         first = self.start_answering("first-tab")
